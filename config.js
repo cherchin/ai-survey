@@ -7,8 +7,8 @@ window.QUIZ_CONFIG = {
 
   STUDY_TITLE: 'Reasoning with an AI assistant',
   COURSE: 'The Effects of AI on Individuals and Society',
-  // Shown on the consent and debrief pages, e.g. an email address.
-  CONTACT: 'the study team',
+  // Who participants should contact (used in the "saving failed" message).
+  CONTACT: 'Amritha or Cheryl',
 
   SHUFFLE: true,       // random question order per participant
   AI_DELAY_MS: 1000,   // short "AI is thinking" pause before the suggestion appears

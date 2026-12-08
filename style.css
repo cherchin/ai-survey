@@ -87,7 +87,7 @@ li { margin: 4px 0; }
 /* form fields */
 .field { margin-top: 16px; }
 .field label { display: block; font-weight: 600; margin-bottom: 6px; }
-select, textarea {
+select, textarea, input[type="text"] {
   width: 100%;
   font: inherit;
   padding: 10px 12px;

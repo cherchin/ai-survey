@@ -152,18 +152,16 @@
         <p class="note"><strong>Please note:</strong> the AI assistant's suggestions may be wrong. Think of them as advice, not as the right answer.</p>
         <h2>Your data</h2>
         <ul>
-          <li>Taking part is voluntary and anonymous. We do not ask for your name or email.</li>
+          <li>If you give your name, only the study team will see it, and it will not appear in any results.</li>
           <li>We record your answers, confidence ratings and the time you spend on each question.</li>
           <li>The data is used only for this course project and reported in aggregate.</li>
           <li>You can stop at any time by closing the page. Answers you have already given may still be saved.</li>
-          <li>Questions? Contact ${esc(CFG.CONTACT)}.</li>
+          <li>Questions? Contact Amritha or Cheryl :-)</li>
         </ul>
-        <label class="check"><input type="checkbox" id="consent"> <span>I am at least 18 years old, I have read the information above, and I agree to take part.</span></label>
         <p class="error" id="err" hidden></p>
-        <button class="btn" id="go">Start</button>
+        <button class="btn" id="go">I agree, start</button>
       </section>`;
     $('#go').onclick = async () => {
-      if (!$('#consent').checked) return showErr('err', 'Please tick the box to agree before starting.');
       const btn = $('#go');
       btn.disabled = true;
       btn.textContent = 'Preparing…';
@@ -193,6 +191,11 @@
       <section class="card">
         <h1>About you</h1>
         <p class="muted">A few quick questions before we begin.</p>
+        <div class="field">
+          <label for="name">Name</label>
+          <input type="text" id="name" maxlength="100" autocomplete="off">
+          <p class="muted small" style="margin:6px 0 0">You can leave this empty to take part anonymously.</p>
+        </div>
         ${DEMOGRAPHICS.map(d => `
           <div class="field">
             <label for="${d.key}">${esc(d.label)}</label>
@@ -207,8 +210,8 @@
     $('#next').onclick = () => {
       const values = {};
       for (const d of DEMOGRAPHICS) values[d.key] = $('#' + d.key).value;
-      if (Object.values(values).some(v => !v)) return showErr('err', 'Please answer all three questions.');
-      state.demographics = values;
+      if (Object.values(values).some(v => !v)) return showErr('err', 'Please answer the age, field and AI-use questions. Your name is optional.');
+      state.demographics = { name: $('#name').value.trim(), ...values };
       state.stage = 'instructions';
       saveState();
       render();
@@ -282,20 +285,37 @@
     const t0 = performance.now();
     resetAttention();
 
+    function lockStep1() {
+      $('#step1').disabled = true;
+      $('#submit1').hidden = true;
+      $('#err1').hidden = true;
+    }
+
+    // The first answer is saved as soon as it is submitted. If the page is
+    // reloaded after that, the first answer stays locked and the AI step is
+    // shown again, so nobody can change their first answer after seeing the AI.
+    const pending = state.pending && state.pending.qid === q.id ? state.pending : null;
+    if (pending) {
+      app.querySelector(`input[name="initial"][value="${pending.initial}"]`).checked = true;
+      app.querySelector(`input[name="conf1"][value="${pending.conf1}"]`).checked = true;
+      lockStep1();
+      showSuggestion(pending.initial, pending.conf1, pending.tInitial, true);
+    }
+
     $('#submit1').onclick = () => {
       const initial = picked('initial');
       const conf1 = picked('conf1');
       if (initial === null || conf1 === null) return showErr('err1', 'Please choose an answer and a confidence rating.');
       const tInitial = performance.now() - t0;
-      $('#step1').disabled = true;
-      $('#submit1').hidden = true;
-      $('#err1').hidden = true;
+      state.pending = { qid: q.id, initial, conf1, tInitial: Math.round(tInitial) };
+      saveState();
+      lockStep1();
       $('#step2').innerHTML = `<div class="ai-card"><div class="ai-head"><span class="ai-badge">AI</span><span class="thinking">AI assistant is thinking<span class="dots"></span></span></div></div>`;
       $('#step2').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      setTimeout(() => showSuggestion(initial, conf1, tInitial), CFG.AI_DELAY_MS);
+      setTimeout(() => showSuggestion(initial, conf1, tInitial, false), CFG.AI_DELAY_MS);
     };
 
-    function showSuggestion(initial, conf1, tInitial) {
+    function showSuggestion(initial, conf1, tInitial, reloaded) {
       $('#step2').innerHTML = `
         <div class="ai-card">
           <div class="ai-head"><span class="ai-badge">AI</span>AI assistant</div>
@@ -344,11 +364,14 @@
           switched_to_ai: initial !== aiIdx && final === aiIdx ? 1 : 0,
           time_initial_ms: Math.round(tInitial),
           time_final_ms: Math.round(tEnd - tShown),
-          time_total_ms: Math.round(tEnd - t0),
+          // after a reload the page timer restarted, so add up the parts instead
+          time_total_ms: Math.round(reloaded ? tInitial + CFG.AI_DELAY_MS + (tEnd - tShown) : tEnd - t0),
           tab_hidden_count: att.count,
           tab_hidden_ms: att.ms,
+          reloaded_after_answer: reloaded ? 1 : 0,
           client_timestamp: new Date().toISOString(),
         });
+        state.pending = null;
         state.index++;
         if (state.index >= total) state.stage = 'post';
         saveState();
@@ -356,6 +379,12 @@
       };
     }
   }
+
+  const LOOKUP_OPTIONS = [
+    { value: 'no', label: 'No' },
+    { value: 'one_or_two', label: 'Yes, for one or two questions' },
+    { value: 'several', label: 'Yes, for several questions' },
+  ];
 
   function renderPost() {
     app.innerHTML = `
@@ -366,6 +395,15 @@
           ${[1, 2, 3, 4, 5].map(v => `<label class="scale-pt"><input type="radio" name="trust" value="${v}"><span>${v}</span></label>`).join('')}
         </div>
         <div class="scale-ends"><span>1 = not at all</span><span>5 = completely</span></div>
+        <p class="label">During the quiz, did you look up any answers or use other tools (for example Google or ChatGPT)?</p>
+        <p class="muted small" style="margin-top:-4px">Please be honest. Your answer won't affect anything.</p>
+        <div class="options">
+          ${LOOKUP_OPTIONS.map((o, i) => `
+            <label class="option">
+              <input type="radio" name="lookup" value="${i}">
+              <span class="opt-text">${esc(o.label)}</span>
+            </label>`).join('')}
+        </div>
         <div class="field">
           <label for="noticed">Did you notice anything about the AI assistant's suggestions? <span class="muted">(optional)</span></label>
           <textarea id="noticed" maxlength="2000"></textarea>
@@ -379,7 +417,8 @@
       </section>`;
     $('#submit').onclick = () => {
       const trust = picked('trust');
-      if (trust === null) return showErr('err', 'Please rate how much you trusted the AI assistant.');
+      const lookup = picked('lookup');
+      if (trust === null || lookup === null) return showErr('err', 'Please answer the trust question and the question about looking up answers.');
       const rows = log.responses.filter(r => r.participant_id === state.pid);
       const completedAt = new Date();
       enqueue('participant', {
@@ -389,6 +428,7 @@
         question_order: state.order.join(' '),
         ...state.demographics,
         overall_trust: trust,
+        looked_up: LOOKUP_OPTIONS[lookup].value,
         noticed: $('#noticed').value.trim(),
         comments: $('#comments').value.trim(),
         score_initial: rows.reduce((s, r) => s + r.initial_correct, 0),
@@ -415,8 +455,7 @@
         <h2>What this study was about</h2>
         <p>We are studying whether explanations from an AI assistant change how much people rely on it. Some of the AI assistant's suggestions in this quiz were <strong>deliberately wrong</strong>. Sometimes it gave a wrong answer with no explanation, and sometimes it gave a wrong answer with an explanation that sounded convincing but was flawed. Other suggestions were correct and came with a sound explanation.</p>
         <p>We told you at the start that the AI could be wrong. We did not tell you that this was deliberate, or how often it happened: 10 of the 15 suggestions were wrong. Real AI tools can also sound confident when they are wrong, so it's worth checking their reasoning.</p>
-        <p><strong>Please don't share the questions or this explanation</strong> with people who might still take part. It would affect our results.</p>
-        <p>If you have questions, or would like your data removed, contact ${esc(CFG.CONTACT)}.</p>
+        <p>If you have questions, or would like your data removed, contact Amritha or Cheryl.</p>
         <div id="download" hidden>
           <hr class="divider">
           <p class="small muted" id="download-note"></p>
@@ -446,7 +485,7 @@
         status.textContent = 'Your responses have been saved.';
         status.className = 'status-ok';
       } else if (Date.now() > deadline) {
-        status.textContent = `We could not reach our server. Please download your responses below and send both files to ${CFG.CONTACT}.`;
+        status.textContent = `We could not reach our server. Please download your responses below and send both files to ${CFG.CONTACT}, or tell them that saving failed.`;
         status.className = 'error';
         showDownload('');
       } else {
